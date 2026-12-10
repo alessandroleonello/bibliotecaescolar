@@ -3,7 +3,7 @@
  */
 import { listLoans, createLoan, returnLoan, renewLoan } from '../db/loans.js';
 import { listStudents } from '../db/students.js';
-import { listBooks } from '../db/books.js';
+import { getBook } from '../db/books.js';
 import { listCopies, findCopyByCode } from '../db/copies.js';
 import { getCurrentProfile } from '../auth.js';
 import { toast } from '../ui/toast.js';
@@ -173,8 +173,7 @@ export async function renderLoansPage(container) {
       return;
     }
 
-    const books = await listBooks(schoolId);
-    selectedBook = books.find(b => b.id === copy.bookId);
+    selectedBook = await getBook(schoolId, copy.bookId);
     selectedCopy = copy;
 
     container.querySelector('#sel-copy-title').textContent = selectedBook?.title || 'Título Desconhecido';

@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Loans, Returns, and Renewals Transactions
  */
-import { supabase, isConfigured, pingHeartbeat } from '../supabase.js';
+import { supabase, isConfigured, pingHeartbeat, fetchAllRows } from '../supabase.js';
 import { getBook, saveBook } from './books.js';
 import { getSchool } from './schools.js';
 import { listCopies, updateCopyStatus } from './copies.js';
@@ -44,12 +44,14 @@ export async function listLoans(schoolId, options = {}) {
   let loans = [];
   if (isConfigured && supabase) {
     try {
-      let q = supabase.from('loans').select('*').eq('school_id', schoolId);
-      if (options.status) q = q.eq('status', options.status);
-      if (options.studentId) q = q.eq('student_id', options.studentId);
-      const { data, error } = await q.order('loaned_at', { ascending: false });
+      const data = await fetchAllRows((from, to) => {
+        let q = supabase.from('loans').select('*').eq('school_id', schoolId);
+        if (options.status) q = q.eq('status', options.status);
+        if (options.studentId) q = q.eq('student_id', options.studentId);
+        return q.order('loaned_at', { ascending: false }).order('id', { ascending: true }).range(from, to);
+      });
 
-      if (data && !error && data.length > 0) {
+      if (data && data.length > 0) {
         loans = data.map(mapFromDb);
       }
     } catch (e) {

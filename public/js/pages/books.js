@@ -1,13 +1,14 @@
 /**
  * Books & Copies Management Page Controller
  */
-import { listBooks, getBook, saveBook, fetchBookByISBN } from '../db/books.js';
+import { listBooks, getBook, saveBook, fetchBookByISBN, filterBooksList } from '../db/books.js';
 import { listCopies, generateCopies, addManualCopies, updateCopy, updateCopyStatus, deleteCopy } from '../db/copies.js';
 import { listCategories, addCategory, updateCategory, deleteCategory } from '../db/schools.js';
 import { getCurrentProfile } from '../auth.js';
 import { toast } from '../ui/toast.js';
 import { modal } from '../ui/modal.js';
 import { printElement } from '../utils/barcode.js';
+import { normalizeText } from '../utils/search.js';
 
 export async function renderBooksPage(container) {
   const profile = getCurrentProfile();
@@ -47,7 +48,8 @@ export async function renderBooksPage(container) {
           <input type="text" id="books-search-input" class="form-control" placeholder="Buscar por título, autor, ISBN, tombo ou categoria..." />
         </div>
 
-        <div style="display:flex; gap:0.5rem;">
+        <div style="display:flex; gap:0.75rem; align-items:center;">
+          <span id="books-count-badge" class="badge badge-neutral" style="font-size:0.8rem;">Carregando...</span>
           <button id="btn-refresh-books" class="btn btn-secondary btn-icon" title="Atualizar lista">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
           </button>
@@ -77,9 +79,48 @@ export async function renderBooksPage(container) {
     </div>
   `;
 
-  async function loadTable(search = '') {
+  let cachedBooks = null;
+  let cachedCopies = [];
+  let visibleLimit = 100;
+
+  async function refreshCache() {
+    const [books, copies] = await Promise.all([
+      listBooks(schoolId),
+      listCopies(schoolId)
+    ]);
+    cachedBooks = books;
+    cachedCopies = copies;
+  }
+
+  async function loadTable(search = '', forceReload = false) {
     const tbody = container.querySelector('#books-tbody');
-    const books = await listBooks(schoolId, search);
+    const countBadge = container.querySelector('#books-count-badge');
+
+    if (forceReload || cachedBooks === null) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:2rem;"><span class="spinner"></span> Carregando acervo...</td></tr>`;
+      await refreshCache();
+    }
+
+    let books = cachedBooks || [];
+    const trimmedSearch = (search || '').trim();
+
+    if (trimmedSearch) {
+      const norm = normalizeText(trimmedSearch);
+      const matchingBookIdsByCopy = new Set();
+      cachedCopies.forEach(c => {
+        if (normalizeText(c.code).includes(norm)) {
+          matchingBookIdsByCopy.add(c.bookId);
+        }
+      });
+      books = filterBooksList(books, trimmedSearch, matchingBookIdsByCopy);
+    }
+
+    if (countBadge) {
+      const totalAll = (cachedBooks || []).length;
+      countBadge.textContent = trimmedSearch
+        ? `${books.length} de ${totalAll} livros`
+        : `${totalAll} livros`;
+    }
 
     if (books.length === 0) {
       tbody.innerHTML = `
@@ -96,7 +137,10 @@ export async function renderBooksPage(container) {
       return;
     }
 
-    tbody.innerHTML = books.map(book => {
+    const displayBooks = books.slice(0, visibleLimit);
+    const hasMore = books.length > displayBooks.length;
+
+    tbody.innerHTML = displayBooks.map(book => {
       const avail = book.availableCopies || 0;
       const total = book.totalCopies || 0;
       const badgeClass = avail > 0 ? 'badge-success' : 'badge-danger';
@@ -107,7 +151,7 @@ export async function renderBooksPage(container) {
           <td>
             <div style="display:flex; align-items:center; gap:0.875rem;">
               <div style="width:36px; height:48px; border-radius:4px; background:var(--primary-100); color:var(--primary-700); display:flex; align-items:center; justify-content:center; font-weight:bold; flex-shrink:0;">
-                ${book.coverUrl ? `<img src="${book.coverUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:4px;" />` : '📖'}
+                ${book.coverUrl ? `<img src="${book.coverUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:4px;" />` : '📖'}
               </div>
               <div>
                 <div style="font-weight:700; color:var(--slate-900); font-size:0.95rem;">${book.title}</div>
@@ -133,7 +177,15 @@ export async function renderBooksPage(container) {
           </td>
         </tr>
       `;
-    }).join('');
+    }).join('') + (hasMore ? `
+      <tr>
+        <td colspan="6" style="text-align:center; padding:1.25rem;">
+          <button id="btn-load-more-books" class="btn btn-secondary btn-sm">
+            Mostrar mais livros (exibindo ${displayBooks.length} de ${books.length})
+          </button>
+        </td>
+      </tr>
+    ` : '');
 
     // Attach row listeners
     tbody.querySelectorAll('.btn-copies').forEach(btn => {
@@ -143,6 +195,11 @@ export async function renderBooksPage(container) {
     tbody.querySelectorAll('.btn-edit-book').forEach(btn => {
       btn.addEventListener('click', () => openBookModal(btn.getAttribute('data-id')));
     });
+
+    tbody.querySelector('#btn-load-more-books')?.addEventListener('click', () => {
+      visibleLimit += 100;
+      loadTable(searchInput.value, false);
+    });
   }
 
   // Search input debounce
@@ -150,10 +207,11 @@ export async function renderBooksPage(container) {
   let searchTimeout;
   searchInput.addEventListener('input', () => {
     clearTimeout(searchTimeout);
-    searchTimeout = setTimeout(() => loadTable(searchInput.value), 250);
+    visibleLimit = 100;
+    searchTimeout = setTimeout(() => loadTable(searchInput.value, false), 150);
   });
 
-  container.querySelector('#btn-refresh-books').addEventListener('click', () => loadTable(searchInput.value));
+  container.querySelector('#btn-refresh-books').addEventListener('click', () => loadTable(searchInput.value, true));
   container.querySelector('#btn-new-book').addEventListener('click', () => openBookModal());
   container.querySelector('#btn-manage-categories').addEventListener('click', () => openCategoriesModal());
 
@@ -246,7 +304,7 @@ export async function renderBooksPage(container) {
         await addCategory(schoolId, val);
         toast.success(`Categoria "${val}" adicionada!`);
         openCategoriesModal();
-        loadTable(searchInput.value);
+        loadTable(searchInput.value, true);
       } catch (err) {
         toast.error(err.message);
       }
@@ -262,7 +320,7 @@ export async function renderBooksPage(container) {
             await updateCategory(schoolId, oldName, newName.trim());
             toast.success(`Categoria renomeada para "${newName.trim()}"! Livros atualizados.`);
             openCategoriesModal();
-            loadTable(searchInput.value);
+            loadTable(searchInput.value, true);
           } catch (err) {
             toast.error(err.message);
           }
@@ -281,7 +339,7 @@ export async function renderBooksPage(container) {
             await deleteCategory(schoolId, name);
             toast.success(`Categoria "${name}" excluída.`);
             openCategoriesModal();
-            loadTable(searchInput.value);
+            loadTable(searchInput.value, true);
           } catch (err) {
             toast.error(err.message);
           }
@@ -516,7 +574,7 @@ export async function renderBooksPage(container) {
 
         toast.success(`Livro "${title}" salvo com sucesso!`);
         modal.close();
-        loadTable(searchInput.value);
+        loadTable(searchInput.value, true);
       } catch (err) {
         toast.error(err.message);
       }
@@ -621,7 +679,7 @@ export async function renderBooksPage(container) {
         const copyId = sel.getAttribute('data-copy-id');
         await updateCopyStatus(schoolId, copyId, sel.value);
         toast.success('Status atualizado!');
-        loadTable(searchInput.value);
+        loadTable(searchInput.value, true);
       });
     });
 
@@ -644,7 +702,7 @@ export async function renderBooksPage(container) {
             await updateCopy(schoolId, copyId, { code: newCode.trim() });
             toast.success(`Tombo alterado para "${newCode.trim()}"!`);
             openCopiesModal(bookId);
-            loadTable(searchInput.value);
+            loadTable(searchInput.value, true);
           } catch (err) {
             toast.error(err.message);
           }
@@ -667,7 +725,7 @@ export async function renderBooksPage(container) {
             await deleteCopy(schoolId, copyId);
             toast.success(`Exemplar "${code}" excluído!`);
             openCopiesModal(bookId);
-            loadTable(searchInput.value);
+            loadTable(searchInput.value, true);
           } catch (err) {
             toast.error(err.message);
           }
@@ -684,7 +742,7 @@ export async function renderBooksPage(container) {
           .then((created) => {
             toast.success(`${created.length} exemplar(es) cadastrado(s) com sucesso!`);
             openCopiesModal(bookId);
-            loadTable(searchInput.value);
+            loadTable(searchInput.value, true);
           })
           .catch(err => toast.error(err.message));
       }
@@ -698,7 +756,7 @@ export async function renderBooksPage(container) {
         await generateCopies(schoolId, bookId, qty);
         toast.success(`${qty} exemplar(es) gerado(s)!`);
         openCopiesModal(bookId);
-        loadTable(searchInput.value);
+        loadTable(searchInput.value, true);
       }
     });
 

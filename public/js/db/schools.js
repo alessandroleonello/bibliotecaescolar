@@ -59,6 +59,27 @@ export async function getSchool(schoolId) {
 }
 
 /**
+ * Busca escola por slug (para o catálogo público)
+ */
+export async function getSchoolBySlug(slug) {
+  if (!slug) return null;
+  const cleanSlug = slug.trim().toLowerCase();
+  if (isConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('schools')
+        .select('*')
+        .eq('slug', cleanSlug)
+        .maybeSingle();
+      if (data && !error) return data;
+    } catch (e) {
+      console.warn(e);
+    }
+  }
+  return getLocalSchools().find(s => (s.slug || '').toLowerCase() === cleanSlug) || null;
+}
+
+/**
  * Cadastra uma nova escola e cria a conta do gestor escolar no Supabase Auth
  */
 export async function createSchool({ name, email, slug, phone = '', password = '' }) {

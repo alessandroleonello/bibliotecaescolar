@@ -225,23 +225,41 @@
   <div id="toast-container" class="toast-container"></div>
 
   <script type="module">
-    import { listBooks } from './js/db/books.js';
+    import { listBooks, filterBooksList } from './js/db/books.js';
     import { submitPublicRequest } from './js/db/requests.js';
-    import { listCategories } from './js/db/schools.js';
+    import { listCategories, getSchoolBySlug, listSchools } from './js/db/schools.js';
     import { pingHeartbeat } from './js/supabase.js';
     import { toast } from './js/ui/toast.js';
     import { modal } from './js/ui/modal.js';
 
     const urlParams = new URLSearchParams(window.location.search);
-    const schoolSlug = urlParams.get('escola') || 'modelo';
-    const schoolId = 'escola-modelo-01'; // Default tenant
+    const schoolSlug = urlParams.get('escola');
+    let schoolId = 'escola-modelo-01';
+    let currentSchool = null;
 
     let currentCategory = 'all';
     let allBooks = [];
+    let visibleLimit = 60;
 
     async function loadCatalog() {
       // Ping keep-alive silencioso
       pingHeartbeat().catch(() => {});
+
+      // Resolve a escola real pelo slug (?escola=...) ou primeira escola ativa
+      if (schoolSlug) {
+        currentSchool = await getSchoolBySlug(schoolSlug);
+      }
+      if (!currentSchool) {
+        const schools = await listSchools();
+        const activeSchools = schools.filter(s => s.status === 'active');
+        currentSchool = activeSchools[0] || schools[0] || null;
+      }
+
+      if (currentSchool) {
+        schoolId = currentSchool.id;
+        const nameEl = document.getElementById('catalog-school-name');
+        if (nameEl) nameEl.textContent = currentSchool.name;
+      }
 
       // Carrega categorias configuradas da escola
       const categories = await listCategories(schoolId);
@@ -257,6 +275,7 @@
             catBar.querySelectorAll('.category-chip').forEach(c => c.classList.remove('active'));
             chip.classList.add('active');
             currentCategory = chip.getAttribute('data-cat');
+            visibleLimit = 60;
             renderGrid(document.getElementById('catalog-search-input').value);
           });
         });
@@ -274,12 +293,8 @@
         filtered = filtered.filter(b => b.category === currentCategory);
       }
 
-      if (searchFilter) {
-        const norm = searchFilter.toLowerCase();
-        filtered = filtered.filter(b => 
-          b.title.toLowerCase().includes(norm) ||
-          (b.authors && b.authors.some(a => a.toLowerCase().includes(norm)))
-        );
+      if (searchFilter && searchFilter.trim()) {
+        filtered = filterBooksList(filtered, searchFilter);
       }
 
       if (filtered.length === 0) {
@@ -303,7 +318,10 @@
         'linear-gradient(135deg, #bbf7d0, #4ade80)'
       ];
 
-      grid.innerHTML = filtered.map((book, idx) => {
+      const displayBooks = filtered.slice(0, visibleLimit);
+      const hasMore = filtered.length > displayBooks.length;
+
+      grid.innerHTML = displayBooks.map((book, idx) => {
         const isAvail = (book.availableCopies || 0) > 0;
         const grad = gradients[idx % gradients.length];
 
@@ -311,7 +329,7 @@
           <div class="book-card">
             <div class="book-cover" style="background: ${grad};">
               ${book.coverUrl ? `
-                <img src="${book.coverUrl}" alt="${book.title}" style="width:100%;height:100%;object-fit:cover;" />
+                <img src="${book.coverUrl}" alt="${book.title}" loading="lazy" style="width:100%;height:100%;object-fit:cover;" />
               ` : `
                 <div style="font-size:3.5rem;">📖</div>
               `}
@@ -334,7 +352,18 @@
             </div>
           </div>
         `;
-      }).join('');
+      }).join('') + (hasMore ? `
+        <div style="grid-column: 1 / -1; text-align:center; padding:1.5rem 0;">
+          <button id="btn-catalog-load-more" class="btn btn-secondary">
+            Mostrar mais livros (exibindo ${displayBooks.length} de ${filtered.length})
+          </button>
+        </div>
+      ` : '');
+
+      grid.querySelector('#btn-catalog-load-more')?.addEventListener('click', () => {
+        visibleLimit += 60;
+        renderGrid(document.getElementById('catalog-search-input').value);
+      });
 
       // Attach request modal
       grid.querySelectorAll('.btn-request-book').forEach(btn => {
@@ -426,8 +455,14 @@
 
     // Search input
     const searchInput = document.getElementById('catalog-search-input');
-    searchInput.addEventListener('input', () => renderGrid(searchInput.value));
-    document.getElementById('btn-search')?.addEventListener('click', () => renderGrid(searchInput.value));
+    searchInput.addEventListener('input', () => {
+      visibleLimit = 60;
+      renderGrid(searchInput.value);
+    });
+    document.getElementById('btn-search')?.addEventListener('click', () => {
+      visibleLimit = 60;
+      renderGrid(searchInput.value);
+    });
 
     // Boot
     loadCatalog();

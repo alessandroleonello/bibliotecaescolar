@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Copies Management (Tombos & Exemplares)
  */
-import { supabase, isConfigured, pingHeartbeat } from '../supabase.js';
+import { supabase, isConfigured, pingHeartbeat, fetchAllRows } from '../supabase.js';
 import { getBook, saveBook } from './books.js';
 
 const STORAGE_KEY = 'biblio_local_copies_';
@@ -35,10 +35,12 @@ export async function listCopies(schoolId, bookId = null) {
   let copies = [];
   if (isConfigured && supabase) {
     try {
-      let q = supabase.from('copies').select('*').eq('school_id', schoolId);
-      if (bookId) q = q.eq('book_id', bookId);
-      const { data, error } = await q.order('code');
-      if (data && !error && data.length > 0) {
+      const data = await fetchAllRows((from, to) => {
+        let q = supabase.from('copies').select('*').eq('school_id', schoolId);
+        if (bookId) q = q.eq('book_id', bookId);
+        return q.order('code', { ascending: true }).order('id', { ascending: true }).range(from, to);
+      });
+      if (data && data.length > 0) {
         copies = data.map(mapFromDb);
       }
     } catch (e) {
@@ -291,7 +293,23 @@ export async function deleteCopy(schoolId, copyId) {
 }
 
 export async function findCopyByCode(schoolId, code) {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return null;
+
+  if (isConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('copies')
+        .select('*')
+        .eq('school_id', schoolId)
+        .ilike('code', clean)
+        .maybeSingle();
+      if (data && !error) return mapFromDb(data);
+    } catch (e) {
+      console.warn('Fallback findCopyByCode:', e.message);
+    }
+  }
+
   const allCopies = await listCopies(schoolId);
-  const clean = code.trim().toUpperCase();
   return allCopies.find(c => c.code.toUpperCase() === clean) || null;
 }

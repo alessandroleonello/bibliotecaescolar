@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Books Management & Public Catalog Mirror
  */
-import { supabase, isConfigured, pingHeartbeat } from '../supabase.js';
+import { supabase, isConfigured, pingHeartbeat, fetchAllRows } from '../supabase.js';
 import { normalizeText } from '../utils/search.js';
 
 const STORAGE_KEY = 'biblio_local_books_';
@@ -59,19 +59,50 @@ function mapToDb(schoolId, b) {
 }
 
 /**
+ * Filters a list of books by text (title, authors, ISBN ignoring hyphens, category, publisher, shelf, or matching copy bookIds)
+ */
+export function filterBooksList(books, filterText = '', matchingBookIdsByCopy = new Set()) {
+  const norm = normalizeText(filterText);
+  if (!norm) return books;
+
+  const cleanIsbnSearch = norm.replace(/[^0-9a-z]/gi, '');
+
+  return books.filter(b => {
+    if (matchingBookIdsByCopy && matchingBookIdsByCopy.has(b.id)) return true;
+    if (normalizeText(b.title).includes(norm)) return true;
+    if (b.authors && b.authors.some(a => normalizeText(a).includes(norm))) return true;
+    if (b.isbn) {
+      const normIsbn = normalizeText(b.isbn);
+      const cleanIsbn = normIsbn.replace(/[^0-9a-z]/gi, '');
+      if (normIsbn.includes(norm) || (cleanIsbnSearch && cleanIsbn.includes(cleanIsbnSearch))) {
+        return true;
+      }
+    }
+    if (b.category && normalizeText(b.category).includes(norm)) return true;
+    if (b.publisher && normalizeText(b.publisher).includes(norm)) return true;
+    if (b.shelfLocation && normalizeText(b.shelfLocation).includes(norm)) return true;
+    return false;
+  });
+}
+
+/**
  * Lists books for a school with optional filter
  */
 export async function listBooks(schoolId, filterText = '') {
   let books = [];
   if (isConfigured && supabase) {
     try {
-      const { data, error } = await supabase
-        .from('books')
-        .select('*')
-        .eq('school_id', schoolId)
-        .order('title');
+      const data = await fetchAllRows((from, to) =>
+        supabase
+          .from('books')
+          .select('*')
+          .eq('school_id', schoolId)
+          .order('title', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
 
-      if (data && !error && data.length > 0) {
+      if (data && data.length > 0) {
         books = data.map(mapFromDb);
       }
     } catch (err) {
@@ -83,12 +114,29 @@ export async function listBooks(schoolId, filterText = '') {
     books = getLocalBooks(schoolId);
   }
 
-  if (!filterText) return books;
+  if (!filterText || !filterText.trim()) return books;
 
   const norm = normalizeText(filterText);
+  const rawTrimmed = filterText.trim();
 
-  // Permite buscar também pelo código/tombo de qualquer exemplar da escola
-  let matchingBookIdsByCopy = new Set();
+  // Permite buscar também pelo código/tombo de qualquer exemplar da escola (Supabase + local)
+  const matchingBookIdsByCopy = new Set();
+  if (isConfigured && supabase) {
+    try {
+      const { data: matchedCopies, error: copyErr } = await supabase
+        .from('copies')
+        .select('book_id')
+        .eq('school_id', schoolId)
+        .ilike('code', `%${rawTrimmed}%`)
+        .limit(200);
+      if (!copyErr && matchedCopies) {
+        matchedCopies.forEach(c => matchingBookIdsByCopy.add(c.book_id));
+      }
+    } catch (e) {
+      // fallback local abaixo
+    }
+  }
+
   try {
     const rawCopies = localStorage.getItem('biblio_local_copies_' + schoolId);
     if (rawCopies) {
@@ -99,13 +147,7 @@ export async function listBooks(schoolId, filterText = '') {
     // ignorar
   }
 
-  return books.filter(b => {
-    return matchingBookIdsByCopy.has(b.id) ||
-      normalizeText(b.title).includes(norm) ||
-      (b.authors && b.authors.some(a => normalizeText(a).includes(norm))) ||
-      (b.isbn && b.isbn.includes(norm)) ||
-      (b.category && normalizeText(b.category).includes(norm));
-  });
+  return filterBooksList(books, filterText, matchingBookIdsByCopy);
 }
 
 /**
@@ -149,13 +191,13 @@ export async function saveBook(schoolId, bookData, bookId = null) {
   }
 
   if (isConfigured && supabase) {
-    try {
-      const dbPayload = mapToDb(schoolId, payload);
-      await supabase.from('books').upsert(dbPayload);
-      pingHeartbeat();
-    } catch (err) {
-      console.warn('Erro ao salvar no Supabase (usando fallback local):', err.message);
+    const dbPayload = mapToDb(schoolId, payload);
+    const { error } = await supabase.from('books').upsert(dbPayload);
+    if (error) {
+      console.error('Erro ao salvar livro no Supabase:', error);
+      throw new Error(`Erro ao salvar livro no banco de dados: ${error.message}`);
     }
+    pingHeartbeat();
   }
 
   // Local fallback

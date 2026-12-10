@@ -4,13 +4,16 @@
 import { getCurrentProfile } from '../auth.js';
 import { listLoans } from '../db/loans.js';
 import { listRequests } from '../db/requests.js';
+import { getSchool } from '../db/schools.js';
 import { router } from '../router.js';
 import { isOverdue } from '../utils/dates.js';
 
 export async function renderDashboardPage(container) {
   const profile = getCurrentProfile() || {};
   const schoolId = profile.schoolId || 'escola-modelo-01';
-  const schoolName = profile.schoolName || 'E.E. Professora Maria Oliveira';
+  const school = await getSchool(schoolId);
+  const schoolName = school?.name || profile.schoolName || 'E.E. Professora Maria Oliveira';
+  const catalogPath = `catalogo.html?escola=${school?.slug || 'modelo'}`;
 
   container.innerHTML = `
     <!-- Top Greeting Banner -->
@@ -143,9 +146,9 @@ export async function renderDashboardPage(container) {
           <div style="margin-top:1.25rem; padding:0.75rem 1rem; background:var(--slate-50); border-radius:var(--radius-md); border:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
             <div style="overflow:hidden;">
               <div style="font-size:0.75rem; color:var(--slate-400); font-weight:600; text-transform:uppercase;">Link Público</div>
-              <div class="mono" style="font-size:0.85rem; color:var(--primary-700); font-weight:600;">catalogo.html?escola=modelo</div>
+              <div class="mono" style="font-size:0.85rem; color:var(--primary-700); font-weight:600;">${catalogPath}</div>
             </div>
-            <a href="catalogo.html?escola=modelo" target="_blank" class="btn btn-sm btn-secondary">Abrir</a>
+            <a href="${catalogPath}" target="_blank" class="btn btn-sm btn-secondary">Abrir</a>
           </div>
         </div>
       </div>

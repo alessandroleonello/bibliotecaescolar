@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Students Management & SED Spreadsheet Import
  */
-import { supabase, isConfigured, pingHeartbeat } from '../supabase.js';
+import { supabase, isConfigured, pingHeartbeat, fetchAllRows } from '../supabase.js';
 import { normalizeText } from '../utils/search.js';
 
 const STORAGE_KEY = 'biblio_local_students_';
@@ -39,10 +39,12 @@ export async function listStudents(schoolId, search = '', grade = '') {
   let list = [];
   if (isConfigured && supabase) {
     try {
-      let q = supabase.from('students').select('*').eq('school_id', schoolId);
-      if (grade) q = q.eq('grade', grade);
-      const { data, error } = await q.order('name');
-      if (data && !error && data.length > 0) {
+      const data = await fetchAllRows((from, to) => {
+        let q = supabase.from('students').select('*').eq('school_id', schoolId);
+        if (grade) q = q.eq('grade', grade);
+        return q.order('name', { ascending: true }).order('id', { ascending: true }).range(from, to);
+      });
+      if (data && data.length > 0) {
         list = data.map(mapFromDb);
       }
     } catch (e) {
@@ -74,6 +76,19 @@ export async function listStudents(schoolId, search = '', grade = '') {
  * Gets a student by ID
  */
 export async function getStudent(schoolId, studentId) {
+  if (isConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('students')
+        .select('*')
+        .eq('school_id', schoolId)
+        .eq('id', studentId)
+        .maybeSingle();
+      if (data && !error) return mapFromDb(data);
+    } catch (e) {
+      console.warn(e);
+    }
+  }
   const all = await listStudents(schoolId);
   return all.find(s => s.id === studentId) || null;
 }

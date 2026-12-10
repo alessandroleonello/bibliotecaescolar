@@ -62,4 +62,29 @@ export async function pingHeartbeat() {
 }
 
 export const isSupabaseConfigured = () => isConfigured;
+
+/**
+ * Busca todos os registros de uma consulta paginada no Supabase,
+ * contornando o limite padrão de 1000 linhas por requisição do PostgREST.
+ * @param {(from: number, to: number) => Promise<{data: any[], error: any}>} buildQuery
+ * @param {number} pageSize
+ */
+export async function fetchAllRows(buildQuery, pageSize = 1000) {
+  const allRows = [];
+  let from = 0;
+
+  while (true) {
+    const to = from + pageSize - 1;
+    const { data, error } = await buildQuery(from, to);
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return allRows;
+}
+
 export { supabase, isConfigured };
