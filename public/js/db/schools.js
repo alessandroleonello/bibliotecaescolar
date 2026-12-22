@@ -227,12 +227,17 @@ export async function resendSchoolInvite(email) {
  */
 export async function updateSchoolSettings(schoolId, settings) {
   if (isConfigured && supabase) {
-    try {
-      await supabase.from('schools').update({ settings }).eq('id', schoolId);
-      pingHeartbeat();
-    } catch (e) {
-      console.warn(e);
+    // RPC com SECURITY DEFINER: gestores não têm UPDATE direto em 'schools' (RLS),
+    // e o update direto falharia silenciosamente sem salvar nada.
+    const { error } = await supabase.rpc('update_school_settings', {
+      p_school_id: schoolId,
+      p_settings: settings
+    });
+    if (error) {
+      console.error('Erro ao salvar configurações:', error);
+      throw new Error(error.message || 'Não foi possível salvar as configurações no servidor.');
     }
+    pingHeartbeat();
   }
 
   const locals = getLocalSchools();

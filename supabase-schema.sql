@@ -290,3 +290,26 @@ BEGIN
     RETURN jsonb_build_object('success', true, 'message', 'Senha alterada com sucesso.');
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- ============================================================================
+-- FUNÇÃO RPC: ATUALIZAR CONFIGURAÇÕES (settings) DA PRÓPRIA ESCOLA
+-- Permite que gestores/funcionários salvem categorias, séries etc. sem
+-- precisar de acesso de superadmin à tabela schools (que só altera 'settings').
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.update_school_settings(p_school_id TEXT, p_settings JSONB)
+RETURNS JSONB AS $$
+BEGIN
+    IF public.get_auth_role() != 'superadmin'
+       AND public.get_auth_school_id() IS DISTINCT FROM p_school_id THEN
+        RAISE EXCEPTION 'Acesso negado: você não pertence a esta escola.';
+    END IF;
+
+    UPDATE public.schools SET settings = p_settings WHERE id = p_school_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Escola não encontrada.';
+    END IF;
+
+    RETURN p_settings;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
