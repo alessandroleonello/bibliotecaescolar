@@ -4,6 +4,7 @@
 import { router } from './router.js';
 import { initAuth, getCurrentProfile, isAuthenticated, logout } from './auth.js';
 import { toast } from './ui/toast.js';
+import { syncLocalDataToServer } from './db/local-sync.js';
 import { renderLoginPage } from './pages/login.js';
 import { renderDashboardPage } from './pages/dashboard.js';
 import { renderSchoolsPage } from './pages/schools.js';
@@ -178,5 +179,11 @@ document.addEventListener('DOMContentLoaded', () => {
   initAuth(() => {
     updateShellUI();
     router.handleRoute();
+
+    // Envia em segundo plano, sem avisar, dados que ficaram só neste navegador
+    const profile = getCurrentProfile();
+    if (isAuthenticated() && profile?.schoolId && profile.role !== 'superadmin') {
+      setTimeout(() => syncLocalDataToServer(profile.schoolId), 4000);
+    }
   });
 });
