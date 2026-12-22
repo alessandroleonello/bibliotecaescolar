@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Loans, Returns, and Renewals Transactions
  */
-import { supabase, isConfigured, pingHeartbeat, fetchAllRows } from '../supabase.js';
+import { supabase, isConfigured, pingHeartbeat, fetchAllRows, assertOk } from '../supabase.js';
 import { getBook, saveBook } from './books.js';
 import { getSchool } from './schools.js';
 import { listCopies, updateCopyStatus } from './copies.js';
@@ -129,7 +129,7 @@ export async function createLoan(schoolId, { bookId, copyId, studentId, staffNam
   if (isConfigured && supabase) {
     try {
       // 1. Insere o empréstimo
-      await supabase.from('loans').insert({
+      assertOk(await supabase.from('loans').insert({
         id: loanId,
         school_id: schoolId,
         book_id: bookId,
@@ -142,14 +142,20 @@ export async function createLoan(schoolId, { bookId, copyId, studentId, staffNam
         status: 'open',
         loaned_by: staffName,
         request_id: requestId
-      });
+      }), 'registrar o empréstimo');
 
       // 2. Atualiza a cópia para loaned (o trigger do PostgreSQL atualiza o livro automaticamente)
-      await supabase.from('copies').update({ status: 'loaned' }).eq('id', copyId);
+      const copyRes = await supabase.from('copies').update({ status: 'loaned' }).eq('id', copyId);
+      if (copyRes.error) {
+        // Desfaz o empréstimo para não ficar um empréstimo com exemplar "disponível"
+        await supabase.from('loans').delete().eq('id', loanId);
+        assertOk(copyRes, 'atualizar o exemplar do empréstimo');
+      }
 
       pingHeartbeat();
     } catch (err) {
-      console.warn('Erro ao gravar empréstimo no Supabase:', err.message);
+      console.error('Erro ao gravar empréstimo no Supabase:', err.message);
+      throw err;
     }
   }
 
@@ -183,20 +189,26 @@ export async function returnLoan(schoolId, loanId, { condition = 'Bom', staffNam
 
   if (isConfigured && supabase) {
     try {
-      await supabase.from('loans').update({
+      assertOk(await supabase.from('loans').update({
         status: updateData.status,
         returned_at: now,
         returned_by: staffName
-      }).eq('id', loanId);
+      }).eq('id', loanId), 'registrar a devolução');
 
-      await supabase.from('copies').update({
+      const copyRes = await supabase.from('copies').update({
         status: newCopyStatus,
         condition
       }).eq('id', loan.copyId);
+      if (copyRes.error) {
+        // Reabre o empréstimo para manter loan e exemplar consistentes
+        await supabase.from('loans').update({ status: 'open', returned_at: null, returned_by: null }).eq('id', loanId);
+        assertOk(copyRes, 'atualizar o exemplar devolvido');
+      }
 
       pingHeartbeat();
     } catch (err) {
-      console.warn('Erro ao devolver no Supabase:', err.message);
+      console.error('Erro ao devolver no Supabase:', err.message);
+      throw err;
     }
   }
 
@@ -240,14 +252,15 @@ export async function renewLoan(schoolId, loanId, staffName = 'Bibliotecário') 
 
   if (isConfigured && supabase) {
     try {
-      await supabase.from('loans').update({
+      assertOk(await supabase.from('loans').update({
         due_at: updateData.dueAt,
         renewals: updateData.renewals
-      }).eq('id', loanId);
+      }).eq('id', loanId), 'renovar o empréstimo');
 
       pingHeartbeat();
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
 

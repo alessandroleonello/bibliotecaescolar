@@ -152,12 +152,17 @@ export function renderReturnsPage(container) {
     const isDamaged = condition === 'Danificado';
     const isLost = condition === 'Perdido';
 
-    await returnLoan(schoolId, currentFoundLoan.id, {
-      condition,
-      isDamaged,
-      isLost,
-      staffName: profile?.name || 'Bibliotecário'
-    });
+    try {
+      await returnLoan(schoolId, currentFoundLoan.id, {
+        condition,
+        isDamaged,
+        isLost,
+        staffName: profile?.name || 'Bibliotecário'
+      });
+    } catch (err) {
+      toast.error(err.message);
+      return;
+    }
 
     toast.success(`Livro "${currentFoundLoan.snapshot?.bookTitle}" devolvido com sucesso!`);
     

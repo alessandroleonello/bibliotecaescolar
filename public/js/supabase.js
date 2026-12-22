@@ -64,6 +64,22 @@ export async function pingHeartbeat() {
 export const isSupabaseConfigured = () => isConfigured;
 
 /**
+ * O supabase-js NÃO lança exceção quando o banco recusa uma gravação (RLS,
+ * chave duplicada etc.): ele devolve { error }. Esta função transforma esse
+ * retorno em uma exceção, para a tela mostrar o problema em vez de fingir
+ * que salvou.
+ * Uso: assertOk(await supabase.from('x').insert(...), 'salvar x');
+ */
+export function assertOk(result, action = 'salvar os dados') {
+  const error = result && result.error;
+  if (error) {
+    console.error(`Erro ao ${action}:`, error);
+    throw new Error(`Não foi possível ${action}: ${error.message || 'erro no servidor.'}`);
+  }
+  return result;
+}
+
+/**
  * Busca todos os registros de uma consulta paginada no Supabase,
  * contornando o limite padrão de 1000 linhas por requisição do PostgREST.
  * @param {(from: number, to: number) => Promise<{data: any[], error: any}>} buildQuery

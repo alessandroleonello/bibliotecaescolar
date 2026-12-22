@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Schools, School Admins, Categories & Staff Management
  */
-import { supabase, isConfigured, getSecondarySupabase, pingHeartbeat } from '../supabase.js';
+import { supabase, isConfigured, getSecondarySupabase, pingHeartbeat, assertOk } from '../supabase.js';
 
 const STORAGE_KEY = 'biblio_local_schools';
 const STAFF_KEY = 'biblio_local_staff_';
@@ -116,17 +116,19 @@ export async function createSchool({ name, email, slug, phone = '', password = '
   if (isConfigured && supabase) {
     try {
       // 1. Grava a escola
-      await supabase.from('schools').insert(schoolData);
+      assertOk(await supabase.from('schools').insert(schoolData), 'criar a escola');
 
-      // 2. Cria conta de acesso do gestor via cliente secundário (sem deslogar superadmin)
-      const secClient = getSecondarySupabase();
-      const { data: authData, error: authErr } = await secClient.auth.signUp({
-        email: cleanEmail,
-        password: userPassword
-      });
+      try {
+        // 2. Cria conta de acesso do gestor via cliente secundário (sem deslogar superadmin)
+        const secClient = getSecondarySupabase();
+        const { data: authData, error: authErr } = await secClient.auth.signUp({
+          email: cleanEmail,
+          password: userPassword
+        });
+        if (authErr) throw new Error(`Não foi possível criar o acesso do gestor: ${authErr.message}`);
+        if (!authData?.user) throw new Error('Não foi possível criar o acesso do gestor.');
 
-      if (authData?.user) {
-        await supabase.from('profiles').insert({
+        assertOk(await supabase.from('profiles').insert({
           id: authData.user.id,
           email: cleanEmail,
           name: `Gestor (${name})`,
@@ -134,21 +136,26 @@ export async function createSchool({ name, email, slug, phone = '', password = '
           school_id: schoolId,
           school_name: name,
           active: true
-        });
+        }), 'criar o perfil do gestor');
+      } catch (setupErr) {
+        // Evita deixar uma escola sem gestor no banco
+        await supabase.from('schools').delete().eq('id', schoolId);
+        throw setupErr;
+      }
 
-        // Tenta também disparar o e-mail como alternativa adicional
-        try {
-          await secClient.auth.resetPasswordForEmail(cleanEmail, {
-            redirectTo: `${window.location.origin}/public/index.html#/login`
-          });
-        } catch (e) {
-          console.warn('Envio de e-mail opcional falhou:', e);
-        }
+      // Tenta também disparar o e-mail como alternativa adicional
+      try {
+        await getSecondarySupabase().auth.resetPasswordForEmail(cleanEmail, {
+          redirectTo: `${window.location.origin}/public/index.html#/login`
+        });
+      } catch (e) {
+        console.warn('Envio de e-mail opcional falhou:', e);
       }
 
       pingHeartbeat();
     } catch (err) {
-      console.warn('Aviso de criação no Supabase:', err.message);
+      console.error('Erro de criação no Supabase:', err.message);
+      throw err;
     }
   }
 
@@ -188,10 +195,11 @@ export async function setSchoolManagerPassword(email, newPassword) {
 export async function toggleSchoolStatus(schoolId, newStatus) {
   if (isConfigured && supabase) {
     try {
-      await supabase.from('schools').update({ status: newStatus }).eq('id', schoolId);
+      assertOk(await supabase.from('schools').update({ status: newStatus }).eq('id', schoolId), 'alterar o status da escola');
       pingHeartbeat();
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
 
@@ -292,9 +300,10 @@ export async function updateCategory(schoolId, oldName, newName) {
 
   if (isConfigured && supabase) {
     try {
-      await supabase.from('books').update({ category: cleanNew }).eq('school_id', schoolId).eq('category', oldName);
+      assertOk(await supabase.from('books').update({ category: cleanNew }).eq('school_id', schoolId).eq('category', oldName), 'atualizar os livros da categoria');
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
 
@@ -325,9 +334,10 @@ export async function deleteCategory(schoolId, categoryName) {
 
   if (isConfigured && supabase) {
     try {
-      await supabase.from('books').update({ category: 'Outros' }).eq('school_id', schoolId).eq('category', categoryName);
+      assertOk(await supabase.from('books').update({ category: 'Outros' }).eq('school_id', schoolId).eq('category', categoryName), 'mover os livros da categoria excluída');
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
 
@@ -369,7 +379,7 @@ export async function listStaff(schoolId) {
         .eq('role', 'staff')
         .order('name');
 
-      if (data && !error && data.length > 0) {
+      if (data && !error) {
         return data.map(d => ({
           id: d.id,
           name: d.name,
@@ -418,25 +428,25 @@ export async function createStaff(schoolId, { name, email, jobTitle = 'Bibliotec
         password: tempPass
       });
 
-      if (authData?.user) {
-        staffObj.id = authData.user.id;
-        await supabase.from('profiles').insert({
-          id: authData.user.id,
-          email: cleanEmail,
-          name: cleanName,
-          job_title: staffObj.jobTitle,
-          role: 'staff',
-          school_id: schoolId,
-          active: true
-        });
+      if (authErr) throw new Error(`Não foi possível criar o acesso do funcionário: ${authErr.message}`);
+      if (!authData?.user) throw new Error('Não foi possível criar o acesso do funcionário.');
 
-        await secClient.auth.resetPasswordForEmail(cleanEmail, {
-          redirectTo: `${window.location.origin}/public/index.html#/login`
-        });
-      }
+      staffObj.id = authData.user.id;
+      assertOk(await supabase.rpc('create_staff_profile', {
+        p_user_id: authData.user.id,
+        p_email: cleanEmail,
+        p_name: cleanName,
+        p_job_title: staffObj.jobTitle,
+        p_school_id: schoolId
+      }), 'criar o perfil do funcionário');
+
+      await secClient.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/public/index.html#/login`
+      });
       pingHeartbeat();
     } catch (authErr) {
-      console.warn('Aviso ao criar funcionário no Supabase:', authErr.message);
+      console.error('Erro ao criar funcionário no Supabase:', authErr.message);
+      throw authErr;
     }
   }
 
@@ -450,10 +460,11 @@ export async function createStaff(schoolId, { name, email, jobTitle = 'Bibliotec
 export async function toggleStaffStatus(schoolId, staffId, newStatus) {
   if (isConfigured && supabase) {
     try {
-      await supabase.from('profiles').update({ active: newStatus }).eq('id', staffId);
+      assertOk(await supabase.rpc('set_staff_active', { p_staff_id: staffId, p_active: newStatus }), 'alterar o status do funcionário');
       pingHeartbeat();
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
 
@@ -484,10 +495,11 @@ export async function resendStaffInvite(email) {
 export async function deleteStaff(schoolId, staffId) {
   if (isConfigured && supabase) {
     try {
-      await supabase.from('profiles').delete().eq('id', staffId);
+      assertOk(await supabase.rpc('delete_staff_profile', { p_staff_id: staffId }), 'excluir o funcionário');
       pingHeartbeat();
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
   const locals = getLocalStaff(schoolId);

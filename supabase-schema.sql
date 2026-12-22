@@ -313,3 +313,94 @@ BEGIN
     RETURN p_settings;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- ============================================================================
+-- GESTÃO DE FUNCIONÁRIOS PELO GESTOR DA ESCOLA (school_admin)
+-- A tabela profiles só aceita escrita do superadmin (RLS). Estas funções
+-- SECURITY DEFINER permitem que o gestor gerencie apenas funcionários (role
+-- 'staff') da PRÓPRIA escola. O superadmin também pode usá-las.
+-- ============================================================================
+
+-- O gestor pode LER os perfis da própria escola (para listar funcionários)
+DROP POLICY IF EXISTS "Gestor lê perfis da própria escola" ON public.profiles;
+CREATE POLICY "Gestor lê perfis da própria escola" ON public.profiles
+    FOR SELECT USING (
+        public.get_auth_role() = 'school_admin'
+        AND school_id = public.get_auth_school_id()
+    );
+
+-- Verifica se o usuário autenticado pode gerenciar funcionários da escola
+CREATE OR REPLACE FUNCTION public.can_manage_school_staff(p_school_id TEXT)
+RETURNS BOOLEAN AS $$
+    SELECT public.get_auth_role() = 'superadmin'
+        OR (public.get_auth_role() = 'school_admin'
+            AND public.get_auth_school_id() IS NOT DISTINCT FROM p_school_id
+            AND p_school_id IS NOT NULL);
+$$ LANGUAGE sql STABLE SECURITY DEFINER;
+
+-- Cria o perfil de um funcionário já registrado no Supabase Auth (signUp)
+CREATE OR REPLACE FUNCTION public.create_staff_profile(
+    p_user_id UUID, p_email TEXT, p_name TEXT, p_job_title TEXT, p_school_id TEXT
+) RETURNS JSONB AS $$
+BEGIN
+    IF NOT public.can_manage_school_staff(p_school_id) THEN
+        RAISE EXCEPTION 'Acesso negado: você não pode gerenciar funcionários desta escola.';
+    END IF;
+
+    -- O usuário precisa existir no Auth com o mesmo e-mail informado
+    IF NOT EXISTS (
+        SELECT 1 FROM auth.users
+        WHERE id = p_user_id AND LOWER(email) = LOWER(TRIM(p_email))
+    ) THEN
+        RAISE EXCEPTION 'Usuário de autenticação não encontrado para este e-mail.';
+    END IF;
+
+    INSERT INTO public.profiles (id, email, name, role, school_id, job_title, active)
+    VALUES (p_user_id, LOWER(TRIM(p_email)), TRIM(p_name), 'staff', p_school_id,
+            COALESCE(NULLIF(TRIM(p_job_title), ''), 'Bibliotecário'), TRUE);
+
+    RETURN jsonb_build_object('success', true);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Ativa ou desativa um funcionário
+CREATE OR REPLACE FUNCTION public.set_staff_active(p_staff_id UUID, p_active BOOLEAN)
+RETURNS JSONB AS $$
+DECLARE
+    target_school TEXT;
+BEGIN
+    SELECT school_id INTO target_school FROM public.profiles
+    WHERE id = p_staff_id AND role = 'staff';
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Funcionário não encontrado.';
+    END IF;
+    IF NOT public.can_manage_school_staff(target_school) THEN
+        RAISE EXCEPTION 'Acesso negado: você não pode gerenciar este funcionário.';
+    END IF;
+
+    UPDATE public.profiles SET active = p_active WHERE id = p_staff_id;
+    RETURN jsonb_build_object('success', true);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Remove o perfil de um funcionário (o acesso ao sistema deixa de existir)
+CREATE OR REPLACE FUNCTION public.delete_staff_profile(p_staff_id UUID)
+RETURNS JSONB AS $$
+DECLARE
+    target_school TEXT;
+BEGIN
+    SELECT school_id INTO target_school FROM public.profiles
+    WHERE id = p_staff_id AND role = 'staff';
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Funcionário não encontrado.';
+    END IF;
+    IF NOT public.can_manage_school_staff(target_school) THEN
+        RAISE EXCEPTION 'Acesso negado: você não pode gerenciar este funcionário.';
+    END IF;
+
+    DELETE FROM public.profiles WHERE id = p_staff_id;
+    RETURN jsonb_build_object('success', true);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;

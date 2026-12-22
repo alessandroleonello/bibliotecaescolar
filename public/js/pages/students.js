@@ -213,15 +213,20 @@ export async function renderStudentsPage(container) {
         return;
       }
 
-      await saveStudent(schoolId, {
-        name,
-        ra,
-        raDigit: document.getElementById('student-ra-digit')?.value.trim(),
-        grade: document.getElementById('student-grade')?.value.trim() || 'Geral',
-        classroom: document.getElementById('student-class')?.value.trim() || '',
-        shift: document.getElementById('student-shift')?.value || 'Manhã',
-        active: true
-      }, studentId);
+      try {
+        await saveStudent(schoolId, {
+          name,
+          ra,
+          raDigit: document.getElementById('student-ra-digit')?.value.trim(),
+          grade: document.getElementById('student-grade')?.value.trim() || 'Geral',
+          classroom: document.getElementById('student-class')?.value.trim() || '',
+          shift: document.getElementById('student-shift')?.value || 'Manhã',
+          active: true
+        }, studentId);
+      } catch (err) {
+        toast.error(err.message);
+        return;
+      }
 
       toast.success(`Aluno "${name}" salvo com sucesso!`);
       modal.close();

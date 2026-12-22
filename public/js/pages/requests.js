@@ -251,10 +251,14 @@ export async function renderRequestsPage(container) {
     document.getElementById('modal-rej-cancel')?.addEventListener('click', () => modal.close());
     document.getElementById('modal-rej-confirm')?.addEventListener('click', async () => {
       const reason = document.getElementById('reject-reason')?.value;
-      await rejectRequest(schoolId, requestId, reason, profile?.name || 'Bibliotecário');
-      toast.info('Solicitação recusada.');
-      modal.close();
-      loadTable();
+      try {
+        await rejectRequest(schoolId, requestId, reason, profile?.name || 'Bibliotecário');
+        toast.info('Solicitação recusada.');
+        modal.close();
+        loadTable();
+      } catch (err) {
+        toast.error(err.message);
+      }
     });
   }
 

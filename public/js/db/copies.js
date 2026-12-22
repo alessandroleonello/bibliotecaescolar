@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Copies Management (Tombos & Exemplares)
  */
-import { supabase, isConfigured, pingHeartbeat, fetchAllRows } from '../supabase.js';
+import { supabase, isConfigured, pingHeartbeat, fetchAllRows, assertOk } from '../supabase.js';
 import { getBook, saveBook } from './books.js';
 
 const STORAGE_KEY = 'biblio_local_copies_';
@@ -101,10 +101,11 @@ export async function addManualCopies(schoolId, bookId, copiesData) {
         condition: c.condition,
         notes: c.notes
       }));
-      await supabase.from('copies').insert(dbRows);
+      assertOk(await supabase.from('copies').insert(dbRows), 'salvar os exemplares');
       pingHeartbeat();
     } catch (e) {
-      console.warn('Erro ao salvar cópias manuais no Supabase:', e.message);
+      console.error('Erro ao salvar cópias manuais no Supabase:', e.message);
+      throw e;
     }
   }
 
@@ -174,10 +175,11 @@ export async function generateCopies(schoolId, bookId, quantity, options = {}) {
         condition: c.condition,
         notes: c.notes
       }));
-      await supabase.from('copies').insert(dbRows);
+      assertOk(await supabase.from('copies').insert(dbRows), 'gerar os exemplares');
       pingHeartbeat();
     } catch (e) {
-      console.warn('Erro ao salvar cópias no Supabase:', e.message);
+      console.error('Erro ao salvar cópias no Supabase:', e.message);
+      throw e;
     }
   }
 
@@ -224,15 +226,16 @@ export async function updateCopy(schoolId, copyId, { code, status, condition, no
 
   if (isConfigured && supabase) {
     try {
-      await supabase.from('copies').update({
+      assertOk(await supabase.from('copies').update({
         code: found.code,
         status: found.status,
         condition: found.condition,
         notes: found.notes
-      }).eq('id', copyId);
+      }).eq('id', copyId), 'atualizar o exemplar');
       pingHeartbeat();
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
 
@@ -266,16 +269,17 @@ export async function deleteCopy(schoolId, copyId) {
 
   const bookId = found.bookId;
   const filtered = locals.filter(c => c.id !== copyId);
-  saveLocalCopies(schoolId, filtered);
 
   if (isConfigured && supabase) {
     try {
-      await supabase.from('copies').delete().eq('id', copyId);
+      assertOk(await supabase.from('copies').delete().eq('id', copyId), 'excluir o exemplar');
       pingHeartbeat();
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
+  saveLocalCopies(schoolId, filtered);
 
   // Refresh book counts
   const book = await getBook(schoolId, bookId);

@@ -300,8 +300,12 @@ export async function renderSettingsPage(container) {
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-id');
         const isActive = btn.getAttribute('data-active') === 'true';
-        await toggleStaffStatus(schoolId, id, !isActive);
-        toast.info(isActive ? 'Acesso do funcionário desativado.' : 'Acesso do funcionário reativado!');
+        try {
+          await toggleStaffStatus(schoolId, id, !isActive);
+          toast.info(isActive ? 'Acesso do funcionário desativado.' : 'Acesso do funcionário reativado!');
+        } catch (err) {
+          toast.error(err.message);
+        }
         loadStaffTable();
       });
     });
@@ -311,8 +315,12 @@ export async function renderSettingsPage(container) {
         const id = btn.getAttribute('data-id');
         const name = btn.getAttribute('data-name');
         if (confirm(`Deseja realmente remover o acesso de "${name}"?`)) {
-          await deleteStaff(schoolId, id);
-          toast.success(`Funcionário "${name}" removido.`);
+          try {
+            await deleteStaff(schoolId, id);
+            toast.success(`Funcionário "${name}" removido.`);
+          } catch (err) {
+            toast.error(err.message);
+          }
           loadStaffTable();
         }
       });

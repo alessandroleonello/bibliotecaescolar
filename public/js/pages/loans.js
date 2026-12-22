@@ -305,8 +305,12 @@ export async function renderLoansPage(container) {
       btn.addEventListener('click', async () => {
         const lId = btn.getAttribute('data-id');
         if (confirm('Confirmar a devolução deste exemplar?')) {
-          await returnLoan(schoolId, lId, { staffName: profile?.name || 'Bibliotecário' });
-          toast.success('Livro devolvido com sucesso!');
+          try {
+            await returnLoan(schoolId, lId, { staffName: profile?.name || 'Bibliotecário' });
+            toast.success('Livro devolvido com sucesso!');
+          } catch (err) {
+            toast.error(err.message);
+          }
           loadLoansTable();
         }
       });

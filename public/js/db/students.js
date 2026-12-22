@@ -1,7 +1,7 @@
 /**
  * Supabase Service: Students Management & SED Spreadsheet Import
  */
-import { supabase, isConfigured, pingHeartbeat, fetchAllRows } from '../supabase.js';
+import { supabase, isConfigured, pingHeartbeat, fetchAllRows, assertOk } from '../supabase.js';
 import { normalizeText } from '../utils/search.js';
 
 const STORAGE_KEY = 'biblio_local_students_';
@@ -115,7 +115,7 @@ export async function saveStudent(schoolId, studentData, studentId = null) {
 
   if (isConfigured && supabase) {
     try {
-      await supabase.from('students').upsert({
+      assertOk(await supabase.from('students').upsert({
         id,
         school_id: schoolId,
         name: payload.name,
@@ -126,10 +126,11 @@ export async function saveStudent(schoolId, studentData, studentId = null) {
         shift: payload.shift || 'Manhã',
         active: payload.active,
         source: payload.source || 'manual'
-      });
+      }), 'salvar o aluno');
       pingHeartbeat();
     } catch (e) {
-      console.warn(e);
+      console.error(e);
+      throw e;
     }
   }
 
@@ -219,11 +220,12 @@ export async function importStudentsBatch(schoolId, mappedRows, onProgress = nul
       const chunkSize = 200;
       for (let i = 0; i < dbRows.length; i += chunkSize) {
         const chunk = dbRows.slice(i, i + chunkSize);
-        await supabase.from('students').upsert(chunk, { onConflict: 'school_id, ra' });
+        assertOk(await supabase.from('students').upsert(chunk, { onConflict: 'school_id, ra' }), 'importar os alunos');
       }
       pingHeartbeat();
     } catch (err) {
-      console.warn('Erro na sincronização Supabase da importação:', err.message);
+      console.error('Erro na sincronização Supabase da importação:', err.message);
+      throw err;
     }
   }
 

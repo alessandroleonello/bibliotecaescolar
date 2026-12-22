@@ -677,8 +677,12 @@ export async function renderBooksPage(container) {
     document.querySelectorAll('.select-copy-status').forEach(sel => {
       sel.addEventListener('change', async () => {
         const copyId = sel.getAttribute('data-copy-id');
-        await updateCopyStatus(schoolId, copyId, sel.value);
-        toast.success('Status atualizado!');
+        try {
+          await updateCopyStatus(schoolId, copyId, sel.value);
+          toast.success('Status atualizado!');
+        } catch (err) {
+          toast.error(err.message);
+        }
         loadTable(searchInput.value, true);
       });
     });
@@ -686,7 +690,12 @@ export async function renderBooksPage(container) {
     document.querySelectorAll('.select-copy-cond').forEach(sel => {
       sel.addEventListener('change', async () => {
         const copyId = sel.getAttribute('data-copy-id');
-        await updateCopy(schoolId, copyId, { condition: sel.value });
+        try {
+          await updateCopy(schoolId, copyId, { condition: sel.value });
+        } catch (err) {
+          toast.error(err.message);
+          return;
+        }
         toast.success('Estado de conservação atualizado!');
       });
     });
@@ -753,7 +762,12 @@ export async function renderBooksPage(container) {
       const qtyStr = prompt('Quantos novos exemplares sequenciais deseja gerar?', '1');
       const qty = parseInt(qtyStr);
       if (qty && qty > 0) {
-        await generateCopies(schoolId, bookId, qty);
+        try {
+          await generateCopies(schoolId, bookId, qty);
+        } catch (err) {
+          toast.error(err.message);
+          return;
+        }
         toast.success(`${qty} exemplar(es) gerado(s)!`);
         openCopiesModal(bookId);
         loadTable(searchInput.value, true);

@@ -119,7 +119,8 @@ export async function submitPublicRequest(schoolId, { bookId, bookTitle, student
       });
       if (error) throw error;
     } catch (e) {
-      console.warn('Erro ao salvar request no Supabase:', e.message);
+      console.error('Erro ao salvar request no Supabase:', e.message);
+      throw new Error('Não foi possível enviar a solicitação. Tente novamente em instantes.');
     }
   }
 
@@ -161,9 +162,10 @@ export async function approveRequest(schoolId, requestId, { copyId, studentId, s
         .from('loan_requests')
         .update(updateData)
         .eq('id', requestId);
-      if (error) console.warn('Erro ao atualizar loan_request no Supabase:', error.message);
+      if (error) throw error;
     } catch (e) {
-      console.warn(e);
+      console.error('Erro ao atualizar loan_request no Supabase:', e.message);
+      throw new Error('Não foi possível aprovar a solicitação: ' + e.message);
     }
   }
 
@@ -197,9 +199,10 @@ export async function rejectRequest(schoolId, requestId, reason, staffName) {
         .from('loan_requests')
         .update(updateData)
         .eq('id', requestId);
-      if (error) console.warn('Erro ao rejeitar loan_request no Supabase:', error.message);
+      if (error) throw error;
     } catch (e) {
-      console.warn(e);
+      console.error('Erro ao rejeitar loan_request no Supabase:', e.message);
+      throw new Error('Não foi possível rejeitar a solicitação: ' + e.message);
     }
   }
 
