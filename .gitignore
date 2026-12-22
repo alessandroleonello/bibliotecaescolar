@@ -17,3 +17,6 @@ desktop.ini
 *.njsproj
 *.sln
 *.sw?
+
+# CLI do Supabase (cache local)
+supabase/.temp/
